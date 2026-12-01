@@ -16,6 +16,22 @@ import { sendToUser } from "./push";
 
 const COOKIE = "tp_session";
 const SESSION_DAYS = 30;
+// Built SPA: module script + stylesheet from /assets, fonts (may be inlined as data:), React inline style attributes,
+// fetch to the same origin, and the same-origin service worker for push. Nothing third-party.
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "worker-src 'self'",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
 
 class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -27,19 +43,32 @@ class HttpError extends Error {
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-11-07");
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 18:30");
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use a colour like #4f7cff");
-const timezone = z.string().refine(isValidTimeZone, "Unknown time zone");
+const timezone = z.string().max(100).refine(isValidTimeZone, "Unknown time zone");
+// bcrypt only uses the first 72 bytes, so refuse longer passwords instead of silently truncating them.
+const newPassword = z.string().min(8, "Use at least 8 characters").max(200).refine(v => Buffer.byteLength(v, "utf8") <= 72, "Use at most 72 bytes (about 72 characters) for the password");
+// Links are rendered as <a href>, so only allow web URLs (blocks javascript: and similar).
+const linkMessage = "Use a link starting with http:// or https://";
+const isWebLink = (v: string) => v === "" || /^https?:\/\/\S+$/i.test(v);
+const link = z.string().max(2000).refine(isWebLink, linkMessage);
+/** On update, a link equal to the stored one passes, so old data that predates the web-link rule can still be edited. */
+function checkLinkChange(next: string | undefined, stored: string) {
+  if (next !== undefined && next !== stored && !isWebLink(next)) throw new HttpError(400, linkMessage);
+}
 
 const signupSchema = z.object({
   name: z.string().trim().min(1, "Enter your name").max(80),
   email: z.string().trim().toLowerCase().email("Enter a valid email address").max(200),
-  password: z.string().min(8, "Use at least 8 characters").max(200),
+  password: newPassword,
   timezone: timezone.optional(),
 });
-const loginSchema = z.object({ email: z.string().trim().toLowerCase(), password: z.string() });
+const loginSchema = z.object({
+  email: z.string().trim().toLowerCase().max(200, "That email address is too long"),
+  password: z.string().max(200, "That password is too long"),
+});
 
 const taskFields = {
   title: z.string().trim().min(1, "Give the task a title").max(300),
-  projectId: z.string().nullable(),
+  projectId: z.string().max(100).nullable(),
   estimate: z.number().min(0.25, "Estimate at least 15 minutes").max(500),
   due: isoDate.nullable(),
   dueConfirmed: z.boolean(),
@@ -47,7 +76,7 @@ const taskFields = {
   status: z.enum(["todo", "waiting", "done"]),
   notBefore: isoDate.nullable(),
   notes: z.string().max(5000),
-  link: z.string().max(2000),
+  link,
 };
 const taskCreate = z.object({
   ...taskFields,
@@ -62,17 +91,17 @@ const taskCreate = z.object({
   /** Create the project by name if it doesn't exist (used by quick add). */
   projectName: z.string().trim().min(1).max(80).optional(),
 });
-const taskPatch = z.object(taskFields).partial();
+const taskPatch = z.object({ ...taskFields, link: z.string().max(2000) }).partial();
 
 const habitFields = {
   title: z.string().trim().min(1, "Give the habit a title").max(200),
   minutes: z.number().int().min(5).max(600),
   days: z.array(z.number().int().min(0).max(6)).max(7),
-  link: z.string().max(2000),
+  link,
   active: z.boolean(),
 };
 const habitCreate = z.object({ ...habitFields, link: habitFields.link.default(""), active: habitFields.active.default(true) });
-const habitPatch = z.object(habitFields).partial();
+const habitPatch = z.object({ ...habitFields, link: z.string().max(2000) }).partial();
 
 const projectCreate = z.object({ name: z.string().trim().min(1, "Name the project").max(80), color });
 const projectPatch = projectCreate.partial();
@@ -80,7 +109,7 @@ const projectPatch = projectCreate.partial();
 const settingsPatch = z.object({
   weekdayHours: z.array(z.number().min(0).max(24)).length(7),
   dayStart: z.array(hhmm).length(7),
-  overrides: z.record(isoDate, z.number().min(0).max(24)),
+  overrides: z.record(isoDate, z.number().min(0).max(24)).refine(o => Object.keys(o).length <= 800, "Too many day overrides"),
   maxPerTaskPerDay: z.number().min(0.25).max(24),
   breakMinutes: z.number().int().min(0).max(120),
   morningTime: hhmm,
@@ -88,7 +117,7 @@ const settingsPatch = z.object({
   timezone,
 }).partial();
 
-const logPut = z.object({ itemId: z.string(), date: isoDate, hours: z.number().min(0).max(24) });
+const logPut = z.object({ itemId: z.string().max(100), date: isoDate, hours: z.number().min(0).max(24) });
 const pushSub = z.object({ endpoint: z.string().url().max(2000), keys: z.object({ p256dh: z.string().max(500), auth: z.string().max(500) }) });
 
 function parse<S extends z.ZodTypeAny>(schema: S, body: unknown): z.output<S> {
@@ -104,14 +133,19 @@ export function createApp(db: Db, config: Config) {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
-  app.use(express.json({ limit: "200kb" }));
-  app.use(cookieParser());
   app.use((_req, res, next) => {
+    res.setHeader("Content-Security-Policy", CSP);
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
     res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()");
+    res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+    if (config.secureCookies) res.setHeader("Strict-Transport-Security", "max-age=15552000; includeSubDomains");
     next();
   });
+  // Payloads here are small (a task is a few KB at most), so keep the cap low.
+  app.use(express.json({ limit: "100kb" }));
+  app.use(cookieParser());
 
   // Mutating API calls must be JSON; browsers can't send that cross-site without CORS, which blocks CSRF.
   app.use("/api", (req, _res, next) => {
@@ -125,7 +159,7 @@ export function createApp(db: Db, config: Config) {
   const authLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 30, standardHeaders: "draft-7", legacyHeaders: false, message: { error: "Too many attempts. Try again in a few minutes." } });
 
   function startSession(res: Response, user: User) {
-    const token = jwt.sign({ sub: user.id }, config.jwtSecret, { expiresIn: `${SESSION_DAYS}d` });
+    const token = jwt.sign({ sub: user.id, tv: user.tokenVersion }, config.jwtSecret, { expiresIn: `${SESSION_DAYS}d` });
     res.cookie(COOKIE, token, { httpOnly: true, sameSite: "lax", secure: config.secureCookies, maxAge: SESSION_DAYS * 86_400_000, path: "/" });
   }
 
@@ -133,9 +167,9 @@ export function createApp(db: Db, config: Config) {
     const token = req.cookies?.[COOKIE];
     if (!token) return next(new HttpError(401, "Sign in to continue"));
     try {
-      const payload = jwt.verify(token, config.jwtSecret) as { sub: string };
+      const payload = jwt.verify(token, config.jwtSecret, { algorithms: ["HS256"] }) as { sub: string; tv?: number };
       const user = repo.getUser(payload.sub);
-      if (!user) return next(new HttpError(401, "Sign in to continue"));
+      if (!user || (payload.tv ?? 0) !== user.tokenVersion) return next(new HttpError(401, "Sign in to continue"));
       (req as any).user = user;
       next();
     } catch {
@@ -147,6 +181,8 @@ export function createApp(db: Db, config: Config) {
   // ---------- public ----------
   app.get("/api/health", (_req, res) => res.json({ ok: true }));
 
+  // Separate counter so password-change guessing doesn't share a budget with login/signup.
+  const accountLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 30, standardHeaders: "draft-7", legacyHeaders: false, message: { error: "Too many attempts. Try again in a few minutes." } });
   app.post("/api/auth/signup", authLimiter, async (req, res) => {
     const input = parse(signupSchema, req.body);
     if (repo.emailTaken(input.email)) throw new HttpError(409, "An account with this email already exists. Sign in instead.");
@@ -188,8 +224,8 @@ export function createApp(db: Db, config: Config) {
 
   api.get("/auth/me", (req, res) => res.json({ user: publicUser(userOf(req)) }));
 
-  api.patch("/auth/me", async (req, res) => {
-    const input = parse(z.object({ name: z.string().trim().min(1).max(80).optional(), currentPassword: z.string().optional(), newPassword: z.string().min(8, "Use at least 8 characters").max(200).optional() }), req.body);
+  api.patch("/auth/me", accountLimiter, async (req, res) => {
+    const input = parse(z.object({ name: z.string().trim().min(1).max(80).optional(), currentPassword: z.string().max(200).optional(), newPassword: newPassword.optional() }), req.body);
     const user = userOf(req);
     let passwordHash: string | undefined;
     if (input.newPassword) {
@@ -197,7 +233,9 @@ export function createApp(db: Db, config: Config) {
       if (!input.currentPassword || !(await bcrypt.compare(input.currentPassword, found.passwordHash))) throw new HttpError(400, "Your current password is incorrect.");
       passwordHash = await bcrypt.hash(input.newPassword, 11);
     }
-    res.json({ user: publicUser(repo.updateUser(user.id, { name: input.name, passwordHash })) });
+    const updated = repo.updateUser(user.id, { name: input.name, passwordHash });
+    if (passwordHash) startSession(res, updated); // all older sessions are now invalid; keep this one signed in
+    res.json({ user: publicUser(updated) });
   });
 
   api.delete("/auth/me", (req, res) => {
@@ -251,6 +289,9 @@ export function createApp(db: Db, config: Config) {
     const user = userOf(req);
     const patch = parse(taskPatch, req.body);
     if (!repo.projectBelongsTo(user.id, patch.projectId)) throw new HttpError(400, "Project not found");
+    const stored = repo.getTask(user.id, req.params.id);
+    if (!stored) throw new HttpError(404, "Task not found");
+    checkLinkChange(patch.link, stored.link);
     const task = repo.updateTask(user.id, req.params.id, patch);
     if (!task) throw new HttpError(404, "Task not found");
     res.json(task);
@@ -263,7 +304,12 @@ export function createApp(db: Db, config: Config) {
   // habits
   api.post("/habits", (req, res) => res.status(201).json(repo.createHabit(userOf(req).id, parse(habitCreate, req.body))));
   api.patch("/habits/:id", (req, res) => {
-    const habit = repo.updateHabit(userOf(req).id, req.params.id, parse(habitPatch, req.body));
+    const user = userOf(req);
+    const patch = parse(habitPatch, req.body);
+    const stored = repo.getHabit(user.id, req.params.id);
+    if (!stored) throw new HttpError(404, "Habit not found");
+    checkLinkChange(patch.link, stored.link);
+    const habit = repo.updateHabit(user.id, req.params.id, patch);
     if (!habit) throw new HttpError(404, "Habit not found");
     res.json(habit);
   });
@@ -296,7 +342,7 @@ export function createApp(db: Db, config: Config) {
     res.status(204).end();
   });
   api.post("/push/unsubscribe", (req, res) => {
-    const { endpoint } = parse(z.object({ endpoint: z.string() }), req.body);
+    const { endpoint } = parse(z.object({ endpoint: z.string().max(2000) }), req.body);
     repo.deletePushSubscription(endpoint, userOf(req).id);
     res.status(204).end();
   });
@@ -318,6 +364,12 @@ export function createApp(db: Db, config: Config) {
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
     if (err instanceof SyntaxError && "body" in (err as any)) return res.status(400).json({ error: "The request body isn't valid JSON." });
+    const e = err as { status?: unknown; statusCode?: unknown; expose?: unknown; type?: unknown };
+    const code = typeof e?.status === "number" ? e.status : typeof e?.statusCode === "number" ? e.statusCode : 0;
+    if (err instanceof Error && code >= 400 && code <= 499 && (e.expose === true || typeof e.type === "string")) {
+      const messages: Record<number, string> = { 413: "That request is too large.", 415: "That request's content type or encoding isn't supported." };
+      return res.status(code).json({ error: messages[code] ?? "The request couldn't be understood." });
+    }
     console.error(err);
     res.status(500).json({ error: "Something went wrong on the server." });
   });

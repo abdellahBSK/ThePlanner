@@ -114,6 +114,10 @@ deploy            Production stack (Caddy + HTTPS), setup, update and backup scr
 - The API only accepts JSON bodies, which, together with `SameSite` cookies, blocks cross-site request forgery.
 - Sign-up and sign-in are rate limited; every query is scoped to the signed-in user, and tests check that one user can't read or change another's data.
 - The calendar feed uses a long random link that can be replaced from Settings.
+- Every response carries a Content-Security-Policy and other security headers (`X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`); HSTS and `Secure` cookies are added when `PUBLIC_URL` is https.
+- Request bodies are limited to 100 kb and every field has a length limit; new passwords are 8 to 72 characters.
+- Task and habit links must start with `http://` or `https://` (or be empty).
+- Changing your password signs out all other sessions. The calendar feed link is separate and is replaced from Settings.
 
 ## Tests
 
