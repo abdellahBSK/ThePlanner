@@ -7,6 +7,7 @@ import { PageHead, Stepper } from "../components/bits";
 import { useToast } from "../components/Toast";
 import { api, ApiError } from "../lib/api";
 import { fmtHours, weekdayNames, weekdayShort } from "../lib/format";
+import { linkError } from "../lib/link";
 import { usePlanner } from "../lib/store";
 
 export function SettingsPage() {
@@ -74,7 +75,7 @@ function Habits() {
         {!state.habits.length && !adding && <li className="muted">No habits yet.</li>}
       </ul>
       {adding && (
-        <HabitForm onCancel={() => setAdding(false)} onSave={async h => { await actions.createHabit(h); setAdding(false); }} />
+        <HabitForm onCancel={() => setAdding(false)} onSave={async h => { if (await actions.createHabit(h)) setAdding(false); }} />
       )}
     </section>
   );
@@ -83,7 +84,7 @@ function Habits() {
 function HabitRow({ habit }: { habit: Habit }) {
   const { actions } = usePlanner();
   const [editing, setEditing] = useState(false);
-  if (editing) return <li><HabitForm initial={habit} onCancel={() => setEditing(false)} onSave={async h => { await actions.updateHabit(habit.id, h); setEditing(false); }} onDelete={() => actions.deleteHabit(habit.id)} /></li>;
+  if (editing) return <li><HabitForm initial={habit} onCancel={() => setEditing(false)} onSave={async h => { if (await actions.updateHabit(habit.id, h)) setEditing(false); }} onDelete={() => actions.deleteHabit(habit.id)} /></li>;
   return (
     <li className={`habit-row${habit.active ? "" : " is-paused"}`}>
       <div className="grow">
@@ -96,14 +97,15 @@ function HabitRow({ habit }: { habit: Habit }) {
   );
 }
 
-function HabitForm({ initial, onSave, onCancel, onDelete }: { initial?: Habit; onSave: (h: Partial<Habit>) => void; onCancel: () => void; onDelete?: () => void }) {
+function HabitForm({ initial, onSave, onCancel, onDelete }: { initial?: Habit; onSave: (h: Partial<Habit>) => void | Promise<unknown>; onCancel: () => void; onDelete?: () => void }) {
   const [title, setTitle] = useState(initial?.title ?? "");
   const [minutes, setMinutes] = useState(initial?.minutes ?? 30);
   const [days, setDays] = useState<number[]>(initial?.days ?? [1, 2, 3, 4, 5]);
   const [link, setLink] = useState(initial?.link ?? "");
+  const linkProblem = linkError(link, initial?.link);
   const toggle = (d: number) => setDays(ds => (ds.includes(d) ? ds.filter(x => x !== d) : [...ds, d].sort()));
   return (
-    <form className="habit-form" onSubmit={e => { e.preventDefault(); if (title.trim()) onSave({ title: title.trim(), minutes, days, link }); }}>
+    <form className="habit-form" onSubmit={e => { e.preventDefault(); if (title.trim() && !linkProblem) onSave({ title: title.trim(), minutes, days, link }); }}>
       <label className="field grow"><span>Habit</span><input autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Two timed problems" maxLength={200} /></label>
       <label className="field"><span>Minutes</span><input type="number" min={5} max={600} step={5} value={minutes} onChange={e => setMinutes(Math.max(5, Number(e.target.value) || 5))} /></label>
       <fieldset className="field">
@@ -112,9 +114,9 @@ function HabitForm({ initial, onSave, onCancel, onDelete }: { initial?: Habit; o
           {[1, 2, 3, 4, 5, 6, 0].map(d => <button type="button" key={d} aria-pressed={days.includes(d)} onClick={() => toggle(d)}>{weekdayShort[d]}</button>)}
         </div>
       </fieldset>
-      <label className="field grow"><span>Link (optional)</span><input type="url" value={link} onChange={e => setLink(e.target.value)} placeholder="https://" /></label>
+      <label className="field grow"><span>Link (optional)</span><input type="url" value={link} onChange={e => setLink(e.target.value)} placeholder="https://" maxLength={2000} aria-invalid={!!linkProblem} />{linkProblem && <small className="hint" role="alert">{linkProblem}</small>}</label>
       <div className="row-gap">
-        <button className="btn btn-primary" type="submit" disabled={!title.trim()}>{initial ? "Save" : "Add habit"}</button>
+        <button className="btn btn-primary" type="submit" disabled={!title.trim() || !!linkProblem}>{initial ? "Save" : "Add habit"}</button>
         <button className="btn btn-ghost" type="button" onClick={onCancel}>Cancel</button>
         {onDelete && <button className="btn btn-ghost btn-danger-text" type="button" onClick={onDelete}><Trash2 size={14} /> Delete</button>}
       </div>
@@ -274,7 +276,7 @@ function Account() {
       <form className="account-form" onSubmit={save}>
         <label className="field"><span>Name</span><input value={name} onChange={e => setName(e.target.value)} maxLength={80} autoComplete="name" /></label>
         <label className="field"><span>Current password</span><input type="password" value={current} onChange={e => setCurrent(e.target.value)} autoComplete="current-password" /></label>
-        <label className="field"><span>New password</span><input type="password" value={next} onChange={e => setNext(e.target.value)} minLength={8} autoComplete="new-password" placeholder="At least 8 characters" /></label>
+        <label className="field"><span>New password</span><input type="password" value={next} onChange={e => setNext(e.target.value)} minLength={8} maxLength={72} autoComplete="new-password" placeholder="8 to 72 characters" /><small className="hint">Use 8 to 72 characters. Changing it signs you out on other devices.</small></label>
         <div><button className="btn btn-primary" type="submit">Save account</button></div>
       </form>
       <div className="danger-zone">

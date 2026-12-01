@@ -2,6 +2,7 @@ import type { Priority, Task, TaskStatus } from "@theplanner/core";
 import { X } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { fmtHours, PROJECT_COLORS } from "../lib/format";
+import { linkError } from "../lib/link";
 import { usePlanner } from "../lib/store";
 
 type Draft = Omit<Task, "id" | "log" | "createdAt" | "doneAt">;
@@ -29,6 +30,7 @@ function TaskEditor({ taskId, preset, onClose }: { taskId: string | null; preset
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [saving, setSaving] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
+  const linkProblem = linkError(draft.link, existing?.link);
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft(d => ({ ...d, [key]: value }));
 
   useEffect(() => {
@@ -44,7 +46,7 @@ function TaskEditor({ taskId, preset, onClose }: { taskId: string | null; preset
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    if (!draft.title.trim()) return;
+    if (!draft.title.trim() || linkProblem) return;
     setSaving(true);
     const payload = { ...draft, title: draft.title.trim(), ...(draft.projectId === "__new" ? { projectId: null, projectName: newProject.trim() || "New project" } : {}) };
     const ok = existing ? await actions.updateTask(existing.id, payload, "Saved") : await actions.createTask(payload);
@@ -129,7 +131,8 @@ function TaskEditor({ taskId, preset, onClose }: { taskId: string | null; preset
           </label>
           <label className="field">
             <span>Link</span>
-            <input type="url" value={draft.link} onChange={e => set("link", e.target.value)} placeholder="https://" />
+            <input type="url" value={draft.link} onChange={e => set("link", e.target.value)} placeholder="https://" maxLength={2000} aria-invalid={!!linkProblem} />
+            {linkProblem && <small className="hint" role="alert">{linkProblem}</small>}
           </label>
 
           {existing && (
@@ -150,7 +153,7 @@ function TaskEditor({ taskId, preset, onClose }: { taskId: string | null; preset
                 <button type="button" className="btn btn-ghost btn-danger-text" onClick={() => setConfirmDelete(true)}>Delete</button>
               )
             ) : <span />}
-            <button type="submit" className="btn btn-primary" disabled={saving || !draft.title.trim()}>{existing ? "Save" : "Add task"}</button>
+            <button type="submit" className="btn btn-primary" disabled={saving || !draft.title.trim() || !!linkProblem}>{existing ? "Save" : "Add task"}</button>
           </footer>
         </form>
       </div>

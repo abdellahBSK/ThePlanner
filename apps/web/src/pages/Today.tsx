@@ -5,6 +5,7 @@ import { DayTape } from "../components/DayTape";
 import { DueChip, Dot, Empty, Meter, PageHead, Stepper } from "../components/bits";
 import { useTaskEditor } from "../components/TaskEditor";
 import { fmtDate, fmtDateLong, fmtHours } from "../lib/format";
+import { isWebLink } from "../lib/link";
 import { usePlanner } from "../lib/store";
 
 export function TodayPage() {
@@ -155,7 +156,7 @@ function ScheduleRow({ item, planned, done, onFocus }: { item: TimelineItem; pla
           <div className="meta">
             <span>{task ? projectName(task.projectId) : "Habit"}</span>
             {task && <DueChip due={task.due} today={today} confirmed={task.dueConfirmed} atRisk={plan.atRisk.includes(task.id)} />}
-            {entity.link && <a href={entity.link} target="_blank" rel="noreferrer" className="link"><ExternalLink size={13} /> Open</a>}
+            {entity.link && isWebLink(entity.link) && <a href={entity.link} target="_blank" rel="noreferrer" className="link"><ExternalLink size={13} /> Open</a>}
           </div>
           {task && (
             <div className="slot-progress">

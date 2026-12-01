@@ -9,6 +9,7 @@ export interface User {
   settings: Settings;
   calendarToken: string;
   createdAt: string;
+  tokenVersion: number;
 }
 
 type Row = Record<string, any>;
@@ -22,6 +23,7 @@ function toUser(row: Row): User {
     settings: { ...DEFAULT_SETTINGS, ...JSON.parse(row.settings) },
     calendarToken: row.calendar_token,
     createdAt: row.created_at,
+    tokenVersion: row.token_version ?? 0,
   };
 }
 
@@ -86,7 +88,7 @@ export class Repo {
     if (patch.name !== undefined) this.db.prepare("UPDATE users SET name = ? WHERE id = ?").run(patch.name, id);
     if (patch.settings !== undefined) this.db.prepare("UPDATE users SET settings = ? WHERE id = ?").run(JSON.stringify(patch.settings), id);
     if (patch.calendarToken !== undefined) this.db.prepare("UPDATE users SET calendar_token = ? WHERE id = ?").run(patch.calendarToken, id);
-    if (patch.passwordHash !== undefined) this.db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(patch.passwordHash, id);
+    if (patch.passwordHash !== undefined) this.db.prepare("UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?").run(patch.passwordHash, id);
     return this.getUser(id)!;
   }
 

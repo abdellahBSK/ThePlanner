@@ -74,6 +74,8 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (user_id, key)
   );
   `,
+  // Bumped on password change so older session tokens stop working.
+  `ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export function openDb(path: string): Db {
