@@ -11,9 +11,20 @@ import { openDb } from "../src/db";
 const tmp = () => mkdtempSync(join(tmpdir(), "theplanner-"));
 const on = { PLANNER_DEV_DEMO: "1" };
 
+/** The demo cookie is Secure, which browsers accept on http://localhost but supertest's cookie jar does not. */
+function likeLocalhost(app: ReturnType<typeof createApp>["app"]): ReturnType<typeof createApp>["app"] {
+  return ((req: any, res: any, next: any) => {
+    const set = res.setHeader.bind(res);
+    res.setHeader = (name: string, value: any) =>
+      set(name, name.toLowerCase() === "set-cookie" ? [value].flat().map((c: string) => c.replace("; Secure", "")) : value);
+    (app as any)(req, res, next);
+  }) as any;
+}
+
 function setup(env: NodeJS.ProcessEnv = on) {
   const config = loadConfig({ DATA_DIR: tmp(), PORT: "3999", ...env });
-  return { ...createApp(openDb(":memory:"), config), config };
+  const created = createApp(openDb(":memory:"), config);
+  return { ...created, rawApp: created.app, app: likeLocalhost(created.app), config };
 }
 
 describe("devDemo flag", () => {
@@ -62,6 +73,19 @@ describe("GET /api/dev/demo-login", () => {
 
     await agent.get("/api/dev/demo-login");
     expect((await agent.get("/api/state")).body.tasks).toHaveLength(count);
+  });
+
+  it("sets a cookie that survives a cross-site preview frame, only for the demo sign-in", async () => {
+    const { rawApp: app } = setup();
+    const cookie = (await request(app).get("/api/dev/demo-login"))?.headers["set-cookie"]?.[0] ?? "";
+    expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("SameSite=None");
+    expect(cookie).toContain("Secure");
+    expect(cookie).toContain("Partitioned");
+    // Normal sign-in keeps the strict attributes (and Secure only when served over https).
+    const normal = await request(app).post("/api/auth/signup").send({ name: "Sara", email: "sara@example.com", password: "correct horse" });
+    expect(normal.headers["set-cookie"]?.[0]).toContain("SameSite=Lax");
+    expect(normal.headers["set-cookie"]?.[0]).not.toContain("Partitioned");
   });
 
   it("falls back to UTC for an invalid time zone", async () => {

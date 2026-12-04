@@ -127,9 +127,14 @@ export function createApp(db: Db, config: Config) {
 
   const authLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 30, standardHeaders: "draft-7", legacyHeaders: false, message: { error: "Too many attempts. Try again in a few minutes." } });
 
-  function startSession(res: Response, user: User) {
+  function startSession(res: Response, user: User, embedded = false) {
     const token = jwt.sign({ sub: user.id }, config.jwtSecret, { expiresIn: `${SESSION_DAYS}d` });
-    res.cookie(COOKIE, token, { httpOnly: true, sameSite: "lax", secure: config.secureCookies, maxAge: SESSION_DAYS * 86_400_000, path: "/" });
+    // `embedded` is only used by the dev demo sign-in: preview tools show narrow screens inside a frame on another
+    // origin (127.0.0.1 vs localhost), where a Lax cookie is dropped. Browsers accept Secure on localhost over http.
+    const attrs = embedded
+      ? { sameSite: "none" as const, secure: true, partitioned: true }
+      : { sameSite: "lax" as const, secure: config.secureCookies };
+    res.cookie(COOKIE, token, { httpOnly: true, ...attrs, maxAge: SESSION_DAYS * 86_400_000, path: "/" });
   }
 
   function requireUser(req: Request, _res: Response, next: NextFunction) {
@@ -166,7 +171,7 @@ export function createApp(db: Db, config: Config) {
       user = repo.updateUser(user.id, { passwordHash: bcrypt.hashSync(randomBytes(32).toString("hex"), 4) });
       const existing = repo.state(user.id);
       if (existing.tasks.length === 0 && existing.habits.length === 0) loadDemo(db, repo, user);
-      startSession(res, user);
+      startSession(res, user, true);
       const next = req.query.next;
       const safe = typeof next === "string" && /^\/(?![/\\])/.test(next) ? next : "/";
       res.redirect(302, safe);
