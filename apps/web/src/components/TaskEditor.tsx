@@ -42,11 +42,23 @@ function TaskEditor({ taskId, preset, onClose }: { taskId: string | null; preset
     };
   }, [onClose]);
 
+  // Text is kept separately so the field can be empty/partial while typing; parsed and clamped on blur and save.
+  const [estimateText, setEstimateText] = useState(() => String(draft.estimate));
+  const parseEstimate = () => {
+    const n = parseFloat(estimateText);
+    return Number.isFinite(n) ? Math.min(500, Math.max(0.25, n)) : Math.max(0.25, draft.estimate);
+  };
+  function commitEstimate() {
+    const estimate = parseEstimate();
+    set("estimate", estimate);
+    setEstimateText(String(estimate));
+  }
+
   async function save(e: React.FormEvent) {
     e.preventDefault();
     if (!draft.title.trim()) return;
     setSaving(true);
-    const payload = { ...draft, title: draft.title.trim(), ...(draft.projectId === "__new" ? { projectId: null, projectName: newProject.trim() || "New project" } : {}) };
+    const payload = { ...draft, estimate: parseEstimate(), title: draft.title.trim(), ...(draft.projectId === "__new" ? { projectId: null, projectName: newProject.trim() || "New project" } : {}) };
     const ok = existing ? await actions.updateTask(existing.id, payload, "Saved") : await actions.createTask(payload);
     setSaving(false);
     if (ok) onClose();
@@ -86,7 +98,7 @@ function TaskEditor({ taskId, preset, onClose }: { taskId: string | null; preset
           <div className="field-row">
             <label className="field">
               <span>Estimate (hours)</span>
-              <input type="number" min={0.25} max={500} step={0.25} value={draft.estimate} onChange={e => set("estimate", Math.max(0.25, Number(e.target.value) || 0.25))} />
+              <input type="number" min={0.25} max={500} step={0.25} value={estimateText} onChange={e => setEstimateText(e.target.value)} onBlur={commitEstimate} />
             </label>
             <label className="field">
               <span>Deadline</span>
