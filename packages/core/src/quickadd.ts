@@ -63,7 +63,8 @@ export function parseDate(text: string, today: IsoDate): { date: IsoDate; length
  * Turns one line into a task: "Lab 3 report 4h due fri #Cyber !high".
  * Understands an estimate (2h, 90m, 1.5h), a deadline after "due" or "by",
  * a project after "#" (use - for spaces), priority as !high, !low or !!,
- * and a repeat as "every week" or "every 2 months".
+ * and a repeat as "every week", "every 2 months", "every mon wed fri",
+ * "every mon and thu" or "every weekday" (Monday to Friday).
  */
 export function parseQuickAdd(input: string, today: IsoDate): QuickAddResult {
   let text = ` ${input.trim()} `;
@@ -86,6 +87,18 @@ export function parseQuickAdd(input: string, today: IsoDate): QuickAddResult {
     return " ";
   });
 
+  const dayName = Object.keys(WEEKDAYS).sort((a, b) => b.length - a.length).join("|");
+  const dayItem = `weekday|${dayName}`;
+  const picked = new Set<number>();
+  text = text.replace(new RegExp(String.raw`\severy ((?:${dayItem})(?:(?:,?\s+and\s+|\s*&\s*|,\s*|\s+)(?:${dayItem}))*)(?=\s)`, "gi"), (_whole: string, spec: string) => {
+    for (const w of spec.toLowerCase().split(/[^a-z]+/).filter(w => w && w !== "and")) {
+      if (w === "weekday") [1, 2, 3, 4, 5].forEach(d => picked.add(d));
+      else picked.add(WEEKDAYS[w]);
+    }
+    return " ";
+  });
+  if (picked.size) result.repeat = { unit: "week", interval: 1, weekdays: [...picked].sort((a, b) => a - b) };
+
   text = text.replace(/\severy (?:(\d{1,3}) )?(day|week|month)s?(?=\s)/i, (_, n: string | undefined, unit: string) => {
     const interval = n === undefined ? 1 : Number(n);
     if (interval < 1 || interval > 365) return _;
@@ -99,7 +112,11 @@ export function parseQuickAdd(input: string, today: IsoDate): QuickAddResult {
     const parsed = parseDate(after, today);
     if (parsed) {
       result.due = parsed.date;
-      text = text.slice(0, dueMatch.index) + " " + after.slice(parsed.length);
+      let rest = after.slice(parsed.length);
+      // "every mon due wed fri": the due clause takes one date; day words straight after it
+      // are dropped rather than leaking into the title.
+      if (result.repeat?.weekdays) rest = rest.replace(new RegExp(String.raw`^(?:(?:\s*(?:,|&)\s*|\s+and\s+|\s+)(?:${dayName}))+(?=\s)`, "i"), "");
+      text = text.slice(0, dueMatch.index) + " " + rest;
     }
   }
 

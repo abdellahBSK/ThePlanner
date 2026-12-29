@@ -51,7 +51,10 @@ const taskFields = {
   repeat: z.object({
     unit: z.enum(["day", "week", "month"], { message: "Repeat unit must be day, week or month" }),
     interval: z.number().int("Repeat interval must be a whole number").min(1, "Repeat interval must be 1 to 365").max(365, "Repeat interval must be 1 to 365"),
-  }).nullable(),
+    weekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7).optional(),
+  }).refine(r => !r.weekdays || r.unit === "week", { message: "Weekdays only work with a weekly repeat" })
+    .refine(r => !r.weekdays || r.weekdays.every((d, i) => i === 0 || d > r.weekdays![i - 1]), { message: "Weekdays must be unique and sorted" })
+    .nullable(),
 };
 const taskCreate = z.object({
   ...taskFields,

@@ -82,6 +82,9 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE tasks ADD COLUMN repeat_anchor_day INTEGER;
   `,
+  `
+  ALTER TABLE tasks ADD COLUMN repeat_weekdays TEXT;
+  `,
 ];
 
 export function openDb(path: string): Db {

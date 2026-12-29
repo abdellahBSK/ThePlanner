@@ -12,7 +12,7 @@
 - **Variable hours.** Set your usual hours and start time for each weekday, then change any single day with − / +.
 - **Deadline risk.** Tasks that won't be done in time are flagged with the date they would actually finish, so you can add hours, cut scope or move the deadline while there's still time.
 - **Today, live.** The day tape shows your day to scale with a "now" marker. Unfinished work is replanned from the current time, and finished work moves to "Done today".
-- **Quick add in one line.** `Lab report 3h due fri #Cybersecurity !high` creates a 3-hour, high-priority task due Friday in the Cybersecurity project. It understands `today`, `tomorrow`, weekdays, `next mon`, `in 3 days`, `7/11`, `nov 20` and `90m`. Press <kbd>/</kbd> anywhere to type one.
+- **Quick add in one line.** `Lab report 3h due fri #Cybersecurity !high` creates a 3-hour, high-priority task due Friday in the Cybersecurity project. It understands `today`, `tomorrow`, weekdays, `next mon`, `in 3 days`, `7/11`, `nov 20` and `90m`. Repeats: `every week`, `every 2 months`, `every mon wed fri`, `every mon and thu`, `every weekday`. Press <kbd>/</kbd> anywhere to type one.
 - **Habits.** Daily practice such as interview problems gets its time reserved before tasks are planned, with a streak in Insights.
 - **Focus timer.** Start a countdown for any block; stopping it logs the time you worked.
 - **Reminders.** Browser push notifications with your plan each morning and a heads-up before each block, on phone and desktop. Install it as an app from the browser.

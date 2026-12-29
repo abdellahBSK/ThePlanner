@@ -13,6 +13,8 @@ export type RepeatUnit = "day" | "week" | "month";
 export interface Repeat {
   unit: RepeatUnit;
   interval: number;
+  /** Weekly only: the days to repeat on (0 = Sunday), unique and sorted. Absent means the due date's own weekday. */
+  weekdays?: number[];
 }
 
 export interface Task {

@@ -337,6 +337,142 @@ describe("recurring tasks", () => {
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/1 to 365/);
   });
+
+  it("stores, validates and spawns weekday repeats", async () => {
+    const agent = await signedIn(ctx.app);
+    const repeat = { unit: "week", interval: 1, weekdays: [1, 3, 5] };
+    const { body: task } = await agent.post("/api/tasks").send({ title: "Gym", estimate: 1, due: "2026-11-02", repeat }).expect(201);
+    expect(task.repeat).toEqual(repeat);
+    expect((await agent.get("/api/state")).body.tasks[0].repeat).toEqual(repeat);
+
+    await agent.patch(`/api/tasks/${task.id}`).send({ status: "done" }).expect(200);
+    const tasks = (await agent.get("/api/state")).body.tasks as any[];
+    const next = tasks.find(t => t.id !== task.id);
+    expect(next).toMatchObject({ due: "2026-11-04", repeat });
+
+    const cleared = await agent.patch(`/api/tasks/${next.id}`).send({ repeat: { unit: "week", interval: 1 } });
+    expect(cleared.body.repeat).toEqual({ unit: "week", interval: 1 });
+
+    const bad = [
+      { unit: "day", interval: 1, weekdays: [1] }, { unit: "week", interval: 1, weekdays: [] }, { unit: "week", interval: 1, weekdays: [3, 1] },
+      { unit: "week", interval: 1, weekdays: [1, 1] }, { unit: "week", interval: 1, weekdays: [7] }, { unit: "week", interval: 1, weekdays: [1.5] },
+      { unit: "week", interval: 1, weekdays: "mon" },
+    ];
+    for (const r of bad) {
+      expect((await agent.post("/api/tasks").send({ title: "Bad", estimate: 1, repeat: r })).status, JSON.stringify(r)).toBe(400);
+      expect((await agent.patch(`/api/tasks/${next.id}`).send({ repeat: r })).status, JSON.stringify(r)).toBe(400);
+    }
+  });
+});
+
+describe("weekday repeats", () => {
+  let ctx: ReturnType<typeof setup>;
+  beforeEach(() => { ctx = setup(); });
+
+  const tasksOf = (agent: ReturnType<typeof request.agent>) => agent.get("/api/state").then(r => r.body.tasks as any[]);
+  const todoCopies = async (agent: ReturnType<typeof request.agent>, doneId: string) =>
+    (await tasksOf(agent)).filter(t => t.status === "todo" && t.id !== doneId);
+
+  it("rejects weekdays on a non-weekly repeat with a clear message", async () => {
+    const agent = await signedIn(ctx.app);
+    for (const unit of ["day", "month"]) {
+      const res = await agent.post("/api/tasks").send({ title: "X", estimate: 1, repeat: { unit, interval: 1, weekdays: [1] } });
+      expect(res.status, unit).toBe(400);
+      expect(res.body.error).toMatch(/only work with a weekly repeat/);
+    }
+  });
+
+  it("rejects malformed weekday lists", async () => {
+    const agent = await signedIn(ctx.app);
+    const bad: Array<[unknown, RegExp | null]> = [
+      [[0, 1, 2, 3, 4, 5, 6, 0], null],   // eight entries
+      [[0, 1, 2, 3, 4, 5, 6, 7], null],   // out of range
+      [[-1], null],                       // negative
+      [[1, 1], /unique and sorted/],      // duplicate
+      [[3, 1], /unique and sorted/],      // unsorted
+      [[null], null],                     // not a number
+      [null, null],                       // null list
+      [[], null],                         // empty list
+    ];
+    for (const [weekdays] of bad) {
+      const res = await agent.post("/api/tasks").send({ title: "Bad", estimate: 1, repeat: { unit: "week", interval: 1, weekdays } });
+      expect(res.status, JSON.stringify(weekdays)).toBe(400);
+    }
+    const unsorted = await agent.post("/api/tasks").send({ title: "Bad", estimate: 1, repeat: { unit: "week", interval: 1, weekdays: [3, 1] } });
+    expect(unsorted.body.error).toMatch(/unique and sorted/);
+    expect((await agent.get("/api/state")).body.tasks).toHaveLength(0);
+  });
+
+  it("accepts all seven days and keeps them", async () => {
+    const agent = await signedIn(ctx.app);
+    const all = [0, 1, 2, 3, 4, 5, 6];
+    const { body: task } = await agent.post("/api/tasks").send({ title: "Every day", estimate: 1, due: "2026-11-02", repeat: { unit: "week", interval: 1, weekdays: all } }).expect(201);
+    expect(task.repeat.weekdays).toEqual(all);
+    await agent.patch(`/api/tasks/${task.id}`).send({ status: "done" }).expect(200);
+    expect((await todoCopies(agent, task.id))[0].due).toBe("2026-11-03");
+  });
+
+  it("walks a Mon/Wed/Fri series through its spawned copies", async () => {
+    const agent = await signedIn(ctx.app);
+    let { body: current } = await agent.post("/api/tasks").send({ title: "Gym", estimate: 1, due: "2026-11-02", repeat: { unit: "week", interval: 1, weekdays: [1, 3, 5] } }).expect(201);
+    const dues: string[] = [current.due];
+    for (let i = 0; i < 3; i++) {
+      await agent.patch(`/api/tasks/${current.id}`).send({ status: "done" }).expect(200);
+      const [copy] = await todoCopies(agent, current.id);
+      expect(copy.repeat).toEqual({ unit: "week", interval: 1, weekdays: [1, 3, 5] });
+      dues.push(copy.due);
+      current = copy;
+    }
+    expect(dues).toEqual(["2026-11-02", "2026-11-04", "2026-11-06", "2026-11-09"]);
+  });
+
+  it("follows a Sunday-first list with interval 2 from a Sunday due date", async () => {
+    const agent = await signedIn(ctx.app);
+    const { body: task } = await agent.post("/api/tasks").send({ title: "Sun/Mon", estimate: 1, due: "2026-11-01", repeat: { unit: "week", interval: 2, weekdays: [0, 1] } }).expect(201);
+    await agent.patch(`/api/tasks/${task.id}`).send({ status: "done" }).expect(200);
+    expect((await todoCopies(agent, task.id))[0].due).toBe("2026-11-09");
+  });
+
+  it("drops weekdays when a weekly series switches to monthly", async () => {
+    const agent = await signedIn(ctx.app);
+    const { body: task } = await agent.post("/api/tasks").send({ title: "Bills", estimate: 1, due: "2026-11-02", repeat: { unit: "week", interval: 1, weekdays: [1, 3, 5] } }).expect(201);
+    const switched = await agent.patch(`/api/tasks/${task.id}`).send({ repeat: { unit: "month", interval: 1 } }).expect(200);
+    expect(switched.body.repeat).toEqual({ unit: "month", interval: 1 });
+    expect(switched.body.repeat).not.toHaveProperty("weekdays");
+
+    const stored = (await tasksOf(agent)).find(t => t.id === task.id);
+    expect(stored.repeat).not.toHaveProperty("weekdays");
+
+    await agent.patch(`/api/tasks/${task.id}`).send({ status: "done" }).expect(200);
+    expect((await todoCopies(agent, task.id))[0]).toMatchObject({ due: "2026-12-02", repeat: { unit: "month", interval: 1 } });
+  });
+
+  it("does not bring weekdays back when a monthly series returns to weekly", async () => {
+    const agent = await signedIn(ctx.app);
+    const { body: task } = await agent.post("/api/tasks").send({ title: "Bills", estimate: 1, due: "2026-11-02", repeat: { unit: "week", interval: 1, weekdays: [1, 3, 5] } }).expect(201);
+    await agent.patch(`/api/tasks/${task.id}`).send({ repeat: { unit: "month", interval: 1 } }).expect(200);
+    const back = await agent.patch(`/api/tasks/${task.id}`).send({ repeat: { unit: "week", interval: 1 } }).expect(200);
+    expect(back.body.repeat).toEqual({ unit: "week", interval: 1 });
+    await agent.patch(`/api/tasks/${task.id}`).send({ status: "done" }).expect(200);
+    expect((await todoCopies(agent, task.id))[0].due).toBe("2026-11-09"); // due day Mon, no weekdays: +1 week
+  });
+
+  it("keeps weekdays when only other fields are edited", async () => {
+    const agent = await signedIn(ctx.app);
+    const { body: task } = await agent.post("/api/tasks").send({ title: "Gym", estimate: 1, due: "2026-11-02", repeat: { unit: "week", interval: 1, weekdays: [1, 3, 5] } }).expect(201);
+    const renamed = await agent.patch(`/api/tasks/${task.id}`).send({ title: "Gym (legs)" }).expect(200);
+    expect(renamed.body.repeat).toEqual({ unit: "week", interval: 1, weekdays: [1, 3, 5] });
+    const reinterval = await agent.patch(`/api/tasks/${task.id}`).send({ repeat: { unit: "week", interval: 2, weekdays: [1, 3, 5] } }).expect(200);
+    expect(reinterval.body.repeat).toEqual({ unit: "week", interval: 2, weekdays: [1, 3, 5] });
+  });
+
+  it("rejects an edit that adds weekdays to a monthly series", async () => {
+    const agent = await signedIn(ctx.app);
+    const { body: task } = await agent.post("/api/tasks").send({ title: "Rent", estimate: 1, due: "2026-11-02", repeat: { unit: "month", interval: 1 } }).expect(201);
+    const res = await agent.patch(`/api/tasks/${task.id}`).send({ repeat: { unit: "month", interval: 1, weekdays: [1] } });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/only work with a weekly repeat/);
+  });
 });
 
 describe("calendar feed and reminders", () => {

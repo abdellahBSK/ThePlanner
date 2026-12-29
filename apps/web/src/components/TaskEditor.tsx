@@ -10,6 +10,8 @@ export const useTaskEditor = () => useContext(EditorContext);
 
 const blank: Draft = { title: "", projectId: null, estimate: 2, due: null, dueConfirmed: true, priority: 2, status: "todo", notBefore: null, notes: "", link: "", repeat: null };
 
+const WEEK_DAYS: [number, string, string][] = [[1, "Mo", "Monday"], [2, "Tu", "Tuesday"], [3, "We", "Wednesday"], [4, "Th", "Thursday"], [5, "Fr", "Friday"], [6, "Sa", "Saturday"], [0, "Su", "Sunday"]];
+
 const clampInterval = (text: string) => Math.min(365, Math.max(1, Math.round(Number(text)) || 1));
 
 export function TaskEditorProvider({ children }: { children: ReactNode }) {
@@ -49,7 +51,8 @@ function TaskEditor({ taskId, preset, onClose }: { taskId: string | null; preset
     e.preventDefault();
     if (!draft.title.trim()) return;
     setSaving(true);
-    const repeat = draft.repeat ? { unit: draft.repeat.unit, interval: clampInterval(intervalText) } : null;
+    const days = draft.repeat?.unit === "week" ? draft.repeat.weekdays : undefined;
+    const repeat = draft.repeat ? { unit: draft.repeat.unit, interval: clampInterval(intervalText), ...(days?.length ? { weekdays: days } : {}) } : null;
     const payload = { ...draft, repeat, title: draft.title.trim(), ...(draft.projectId === "__new" ? { projectId: null, projectName: newProject.trim() || "New project" } : {}) };
     const ok = existing ? await actions.updateTask(existing.id, payload, "Saved") : await actions.createTask(payload);
     setSaving(false);
@@ -145,20 +148,45 @@ function TaskEditor({ taskId, preset, onClose }: { taskId: string | null; preset
                   onChange={e => {
                     setIntervalText(e.target.value);
                     const n = Math.round(Number(e.target.value));
-                    if (e.target.value !== "" && n >= 1 && n <= 365) set("repeat", { unit: draft.repeat!.unit, interval: n });
+                    if (e.target.value !== "" && n >= 1 && n <= 365) set("repeat", { ...draft.repeat!, interval: n });
                   }}
-                  onBlur={() => { const n = clampInterval(intervalText); setIntervalText(String(n)); set("repeat", { unit: draft.repeat!.unit, interval: n }); }}
+                  onBlur={() => { const n = clampInterval(intervalText); setIntervalText(String(n)); set("repeat", { ...draft.repeat!, interval: n }); }}
                 />
               </label>
               <label className="field">
                 <span>Unit</span>
-                <select value={draft.repeat.unit} onChange={e => set("repeat", { unit: e.target.value as RepeatUnit, interval: draft.repeat!.interval })}>
+                <select value={draft.repeat.unit} onChange={e => {
+                  const unit = e.target.value as RepeatUnit;
+                  const kept = unit === "week" && draft.repeat!.weekdays ? draft.repeat!.weekdays : null;
+                  const fromDue = unit === "week" && draft.repeat!.unit !== "week" && !kept && draft.due ? [new Date(`${draft.due}T00:00:00`).getDay()] : null;
+                  const weekdays = kept ?? fromDue;
+                  set("repeat", { unit, interval: draft.repeat!.interval, ...(weekdays ? { weekdays } : {}) });
+                }}>
                   <option value="day">{draft.repeat.interval === 1 ? "day" : "days"}</option>
                   <option value="week">{draft.repeat.interval === 1 ? "week" : "weeks"}</option>
                   <option value="month">{draft.repeat.interval === 1 ? "month" : "months"}</option>
                 </select>
               </label>
             </div>
+          )}
+          {draft.repeat?.unit === "week" && (
+            <fieldset className="field" aria-describedby="repeat-on-hint">
+              <legend>Repeat on</legend>
+              <div className="day-toggles">
+                {WEEK_DAYS.map(([value, short, long]) => {
+                  const on = draft.repeat?.weekdays?.includes(value) ?? false;
+                  return (
+                    <button type="button" key={value} aria-pressed={on} aria-label={long} title={long} onClick={() => {
+                      const current = draft.repeat!.weekdays ?? [];
+                      const weekdays = (on ? current.filter(d => d !== value) : [...current, value]).sort((a, b) => a - b);
+                      const { weekdays: _drop, ...rest } = draft.repeat!;
+                      set("repeat", weekdays.length ? { ...rest, weekdays } : rest);
+                    }}>{short}</button>
+                  );
+                })}
+              </div>
+              <small className="hint" id="repeat-on-hint">Pick none to repeat on the same weekday as the deadline.</small>
+            </fieldset>
           )}
           {draft.repeat && <small className="hint">The next one is created when you finish this task{draft.due ? "." : ", but only if it has a deadline."}</small>}
 
