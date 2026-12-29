@@ -249,7 +249,21 @@ function Account() {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deletePw, setDeletePw] = useState("");
+  const [deleting, setDeleting] = useState(false);
   const qc = useQueryClient();
+
+  async function deleteAccount() {
+    setDeleting(true);
+    try {
+      await api.deleteMe(deletePw);
+      navigate("/signup");
+      window.location.reload();
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Couldn't delete the account.", "error");
+      setDeleting(false);
+    }
+  }
 
   async function signOut() {
     await api.logout().catch(() => {});
@@ -280,7 +294,12 @@ function Account() {
       <div className="danger-zone">
         <button className="btn" onClick={signOut}><LogOut size={15} /> Sign out</button>
         {confirmDelete
-          ? <><span>This deletes your account, tasks and history for good.</span><button className="btn btn-danger" onClick={async () => { await api.deleteMe(); navigate("/signup"); window.location.reload(); }}>Delete my account</button><button className="btn btn-ghost" onClick={() => setConfirmDelete(false)}>Cancel</button></>
+          ? <form className="danger-confirm" onSubmit={e => { e.preventDefault(); if (deletePw && !deleting) deleteAccount(); }}>
+              <span>This deletes your account, tasks and history for good.</span>
+              <label className="field"><span>Confirm your password</span><input type="password" value={deletePw} onChange={e => setDeletePw(e.target.value)} autoComplete="current-password" autoFocus /></label>
+              <button className="btn btn-danger" type="submit" disabled={!deletePw || deleting}>Delete my account</button>
+              <button className="btn btn-ghost" type="button" disabled={deleting} onClick={() => { setConfirmDelete(false); setDeletePw(""); }}>Cancel</button>
+            </form>
           : <button className="btn btn-ghost btn-danger-text" onClick={() => setConfirmDelete(true)}>Delete account</button>}
       </div>
     </section>

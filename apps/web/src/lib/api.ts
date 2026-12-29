@@ -47,7 +47,7 @@ export const api = {
   login: (input: { email: string; password: string }) => call<{ user: User }>("POST", "/auth/login", input),
   logout: () => call<void>("POST", "/auth/logout"),
   updateMe: (input: { name?: string; currentPassword?: string; newPassword?: string }) => call<{ user: User }>("PATCH", "/auth/me", input),
-  deleteMe: () => call<void>("DELETE", "/auth/me"),
+  deleteMe: (password: string) => call<void>("DELETE", "/auth/me", { password }),
 
   state: () => call<AppState>("GET", "/state"),
   loadDemo: () => call<Omit<AppState, "user">>("POST", "/demo"),

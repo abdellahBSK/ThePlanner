@@ -50,6 +50,36 @@ describe("accounts", () => {
     expect(right.status).toBe(200);
   });
 
+  it("needs the current password to delete the account", async () => {
+    const agent = await signedIn(ctx.app);
+    const missing = await agent.delete("/api/auth/me").send({});
+    expect(missing.status).toBe(400);
+    expect(missing.body.error).toBeTruthy();
+    expect((await agent.delete("/api/auth/me").send({ password: 123 })).status).toBe(400);
+    const wrong = await agent.delete("/api/auth/me").send({ password: "wrong wrong" });
+    expect(wrong.status).toBe(403);
+    expect(wrong.body.error).toMatch(/incorrect/);
+    expect((await agent.get("/api/auth/me")).status).toBe(200);
+    expect((await request(ctx.app).post("/api/auth/login").send({ email: "sara@example.com", password: "correct horse" })).status).toBe(200);
+
+    const ok = await agent.delete("/api/auth/me").send({ password: "correct horse" });
+    expect(ok.status).toBe(204);
+    expect((await agent.get("/api/auth/me")).status).toBe(401);
+    expect((await request(ctx.app).post("/api/auth/login").send({ email: "sara@example.com", password: "correct horse" })).status).toBe(401);
+  }, 30_000);
+
+  it("rate-limits password guesses on account deletion", async () => {
+    const agent = await signedIn(ctx.app);
+    const statuses: number[] = [];
+    for (let i = 0; i < 40; i++) statuses.push((await agent.delete("/api/auth/me").send({ password: "wrong wrong" })).status);
+    // signup already used one of the 30 auth attempts in this window
+    expect(statuses.slice(0, 29).every(s => s === 403)).toBe(true);
+    expect(statuses.slice(29).every(s => s === 429)).toBe(true);
+    // locked out: even the right password is refused until the window resets
+    expect((await agent.delete("/api/auth/me").send({ password: "correct horse" })).status).toBe(429);
+    expect((await agent.get("/api/auth/me")).status).toBe(200);
+  }, 60_000);
+
   it("requires a session for the API", async () => {
     expect((await request(ctx.app).get("/api/state")).status).toBe(401);
   });
