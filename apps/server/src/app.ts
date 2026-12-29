@@ -200,8 +200,12 @@ export function createApp(db: Db, config: Config) {
     res.json({ user: publicUser(repo.updateUser(user.id, { name: input.name, passwordHash })) });
   });
 
-  api.delete("/auth/me", (req, res) => {
-    repo.deleteUser(userOf(req).id);
+  api.delete("/auth/me", authLimiter, async (req, res) => {
+    const { password } = parse(z.object({ password: z.string({ required_error: "Enter your password to delete your account.", invalid_type_error: "Enter your password to delete your account." }).min(1, "Enter your password to delete your account.").max(200) }), req.body ?? {});
+    const user = userOf(req);
+    const found = repo.findUserForLogin(user.email);
+    if (!found || !(await bcrypt.compare(password, found.passwordHash))) throw new HttpError(403, "Your password is incorrect.");
+    repo.deleteUser(user.id);
     res.clearCookie(COOKIE, { path: "/" });
     res.status(204).end();
   });
