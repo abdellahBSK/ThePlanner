@@ -1,4 +1,5 @@
 import { Minus, Plus } from "lucide-react";
+import type { Repeat } from "@theplanner/core";
 import type { ReactNode } from "react";
 import { dueLabel, fmtHours } from "../lib/format";
 
@@ -21,6 +22,25 @@ export function DueChip({ due, today, confirmed, atRisk }: { due: string | null;
       {confirmed ? "" : "≈ "}{text}
     </span>
   );
+}
+
+const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
+const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+export function repeatLabel(repeat: Repeat): string {
+  if (repeat.unit === "week" && repeat.weekdays?.length) {
+    const days = WEEK_ORDER.filter(d => repeat.weekdays!.includes(d));
+    const every = repeat.interval === 1 ? "every" : `every ${repeat.interval} weeks on`;
+    if (days.length === 5 && days.every(d => d >= 1 && d <= 5)) return repeat.interval === 1 ? "every weekday" : `${every} weekdays`;
+    return `${every} ${days.map(d => DAY_SHORT[d]).join(", ")}`;
+  }
+  if (repeat.interval === 1) return { day: "daily", week: "weekly", month: "monthly" }[repeat.unit];
+  return `every ${repeat.interval} ${repeat.unit}s`;
+}
+
+export function RepeatChip({ repeat }: { repeat?: Repeat | null }) {
+  if (!repeat) return null;
+  return <span className="chip" title="Repeats when finished">↻ {repeatLabel(repeat)}</span>;
 }
 
 export function Dot({ color }: { color: string }) {
